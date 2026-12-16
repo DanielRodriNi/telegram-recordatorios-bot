@@ -57,8 +57,48 @@ function confirmKeyboard() {
   ]);
 }
 
+function mainMenuKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback('➕ Nuevo recordatorio', 'menu:new')],
+    [Markup.button.callback('📋 Mis recordatorios', 'menu:list')],
+  ]);
+}
+
+// Botones bajo cada aviso: posponer o marcar como hecho.
+function notificationKeyboard() {
+  return Markup.inlineKeyboard([
+    [
+      Markup.button.callback('💤 10 min', 'sn:10'),
+      Markup.button.callback('💤 1 h', 'sn:60'),
+      Markup.button.callback('✅ Hecho', 'done'),
+    ],
+  ]);
+}
+
+function truncar(str, max) {
+  return str.length > max ? `${str.slice(0, max - 1)}…` : str;
+}
+
+function listKeyboard(reminders) {
+  const rows = reminders.map((r) => [
+    Markup.button.callback(`🗑️ #${r.id} ${truncar(r.message, 28)}`, `del:${r.id}`),
+  ]);
+  rows.push([Markup.button.callback('➕ Nuevo recordatorio', 'menu:new')]);
+  return Markup.inlineKeyboard(rows);
+}
+
+function deleteConfirmKeyboard(id) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback('🗑️ Sí, borrar', `delok:${id}`), Markup.button.callback('↩️ No', 'menu:list')],
+  ]);
+}
+
 module.exports = {
   DIA_CORTO,
+  mainMenuKeyboard,
+  notificationKeyboard,
+  listKeyboard,
+  deleteConfirmKeyboard,
   freqKeyboard,
   weekdayKeyboard,
   domKeyboard,

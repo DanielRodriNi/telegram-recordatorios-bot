@@ -1,11 +1,21 @@
 require('dotenv').config();
 const { Telegraf } = require('telegraf');
 const { addReminder, removeReminder, getRemindersByChat, loadAll } = require('./store');
-const { scheduleReminder, cancelReminder, loadAllReminders } = require('./scheduler');
+const { scheduleReminder, cancelReminder, loadAllReminders, nextFireDate, isPast, snooze } = require('./scheduler');
 const { parseTime, parseWeekday, parseDayOfMonth, parseDate, parseInterval, todayDate } = require('./parse');
-const { formatCuando, formatReminderLine, TIPO_LABEL } = require('./format');
+const { formatCuando, formatReminderLine, formatReminderCard, escapeHtml, TIPO_LABEL, TIPO_ICONO } = require('./format');
 const { getState, setState, clearState } = require('./wizardState');
-const { freqKeyboard, weekdayKeyboard, domKeyboard, hourKeyboard, minuteKeyboard, confirmKeyboard } = require('./keyboards');
+const {
+  freqKeyboard,
+  weekdayKeyboard,
+  domKeyboard,
+  hourKeyboard,
+  minuteKeyboard,
+  confirmKeyboard,
+  mainMenuKeyboard,
+  listKeyboard,
+  deleteConfirmKeyboard,
+} = require('./keyboards');
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 if (!BOT_TOKEN) {
@@ -30,47 +40,119 @@ if (ALLOWED_CHAT_IDS.length) {
 
 const AYUDA = `Puedo avisarte con recordatorios programados, como una alarma.
 
-/nuevo
-  Crea un recordatorio paso a paso con botones (frecuencia, hora y mensaje).
+/nuevo — crea un recordatorio paso a paso con botones
+/recordatorios — tus recordatorios, con el próximo aviso y botón para borrar
+/cancelar — cancela la creación en curso
+/ayuda — esta ayuda
 
-/recordatorios
-  Lista tus recordatorios activos con su ID.
+Cuando te llegue un aviso puedes posponerlo (💤 10 min / 1 h) o marcarlo como ✅ hecho.
 
-/borrar ID
-  Elimina un recordatorio por su ID.
-
-/cancelar
-  Cancela la creación de un recordatorio en curso.
-
-También puedes crear recordatorios escribiendo el comando directamente:
-
-/diario HH:MM mensaje
-  Ej: /diario 08:00 Tomar la pastilla
-
-/semanal dia HH:MM mensaje  (dia = lunes..domingo)
-  Ej: /semanal lunes 09:00 Sacar la basura
-
-/mensual DD HH:MM mensaje  (DD = día del mes, 1-28)
-  Ej: /mensual 1 10:00 Pagar el alquiler
-
-/unavez AAAA-MM-DD HH:MM mensaje
-  Ej: /unavez 2026-09-01 18:00 Cita médico`;
+Modo texto (avanzado):
+/diario HH:MM mensaje — ej. /diario 08:00 Tomar la pastilla
+/semanal dia HH:MM mensaje — ej. /semanal lunes 09:00 Sacar la basura
+/mensual DD HH:MM mensaje — ej. /mensual 1 10:00 Pagar el alquiler
+/unavez AAAA-MM-DD HH:MM mensaje — ej. /unavez 2026-09-01 18:00 Cita médico
+/borrar ID — borra un recordatorio por su ID`;
 
 bot.start((ctx) => {
+  const nombre = ctx.from && ctx.from.first_name ? `, ${escapeHtml(ctx.from.first_name)}` : '';
   ctx.reply(
-    `¡Hola! Soy tu bot de recordatorios. Tu chat_id es ${ctx.chat.id}.\n\n${AYUDA}`
+    `👋 <b>¡Hola${nombre}!</b> Soy tu bot de recordatorios.\n\n` +
+      'Toca un botón para empezar, o escribe /ayuda para ver todo lo que sé hacer.\n\n' +
+      `<i>Tu chat_id es <code>${ctx.chat.id}</code></i>`,
+    { parse_mode: 'HTML', ...mainMenuKeyboard() }
   );
 });
 
 bot.command('ayuda', (ctx) => ctx.reply(AYUDA));
 
+// --- Lista de recordatorios con botones para borrar ----------------------
+
+function renderList(chatId) {
+  const reminders = getRemindersByChat(chatId);
+  if (!reminders.length) {
+    return {
+      text: '📭 No tienes recordatorios activos.',
+      extra: mainMenuKeyboard(),
+    };
+  }
+  const cards = reminders.map((r) => formatReminderCard(r, nextFireDate(r)));
+  return {
+    text: `📋 <b>Tus recordatorios</b> (${reminders.length})\n\n${cards.join('\n\n')}\n\n<i>Toca 🗑️ para borrar uno.</i>`,
+    extra: { parse_mode: 'HTML', ...listKeyboard(reminders) },
+  };
+}
+
+bot.command('recordatorios', (ctx) => {
+  const { text, extra } = renderList(ctx.chat.id);
+  return ctx.reply(text, extra);
+});
+
+bot.action('menu:list', async (ctx) => {
+  const { text, extra } = renderList(ctx.chat.id);
+  await ctx.answerCbQuery();
+  return ctx.editMessageText(text, extra);
+});
+
+bot.action(/^del:(\d+)$/, async (ctx) => {
+  const id = Number(ctx.match[1]);
+  const r = getRemindersByChat(ctx.chat.id).find((x) => x.id === id);
+  await ctx.answerCbQuery();
+  if (!r) {
+    const { text, extra } = renderList(ctx.chat.id);
+    return ctx.editMessageText(text, extra);
+  }
+  return ctx.editMessageText(
+    `¿Borrar este recordatorio?\n\n${TIPO_ICONO[r.type]} <b>${escapeHtml(r.message)}</b>\n<i>${TIPO_LABEL[r.type]} · ${escapeHtml(formatCuando(r))}</i>`,
+    { parse_mode: 'HTML', ...deleteConfirmKeyboard(id) }
+  );
+});
+
+bot.action(/^delok:(\d+)$/, async (ctx) => {
+  const id = Number(ctx.match[1]);
+  const removed = removeReminder(ctx.chat.id, id);
+  if (removed) cancelReminder(id);
+  await ctx.answerCbQuery(removed ? `🗑️ Recordatorio #${id} borrado` : 'Ya no existía');
+  const { text, extra } = renderList(ctx.chat.id);
+  return ctx.editMessageText(text, extra);
+});
+
+// --- Botones bajo cada aviso: posponer / hecho ---------------------------
+
+function textoAviso(ctx) {
+  // Primera línea del aviso sin el "⏰ " inicial = el mensaje original.
+  return ctx.callbackQuery.message.text.split('\n')[0].replace(/^⏰\s*/, '');
+}
+
+bot.action(/^sn:(\d+)$/, async (ctx) => {
+  const minutes = Number(ctx.match[1]);
+  const message = textoAviso(ctx);
+  snooze(bot, ctx.chat.id, message, minutes);
+  const cuando = minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`;
+  await ctx.answerCbQuery(`💤 Te lo recuerdo en ${cuando}`);
+  return ctx.editMessageText(`⏰ <b>${escapeHtml(message)}</b>\n<i>💤 Pospuesto ${cuando}</i>`, { parse_mode: 'HTML' });
+});
+
+bot.action('done', async (ctx) => {
+  const message = textoAviso(ctx);
+  await ctx.answerCbQuery('✅ ¡Bien hecho!');
+  return ctx.editMessageText(`✅ <s>${escapeHtml(message)}</s>`, { parse_mode: 'HTML' });
+});
+
 // --- Flujo interactivo (/nuevo) ---------------------------------------
 
 const PREGUNTA_HORA = '¿A qué hora? Elige una opción o escribe la hora en formato HH:MM.';
 
-bot.command('nuevo', (ctx) => {
+function startWizard(ctx) {
   setState(ctx.chat.id, { step: 'freq', data: {} });
-  ctx.reply('¿Con qué frecuencia quieres este recordatorio?', freqKeyboard());
+  return ctx.reply('➕ <b>Nuevo recordatorio</b>\n\n¿Con qué frecuencia?', { parse_mode: 'HTML', ...freqKeyboard() });
+}
+
+bot.command('nuevo', startWizard);
+
+bot.action('menu:new', async (ctx) => {
+  await ctx.answerCbQuery();
+  return startWizard(ctx);
 });
 
 bot.command('cancelar', (ctx) => {
@@ -173,10 +255,18 @@ bot.action('mi:manual', (ctx) => {
 bot.action('c:yes', (ctx) => {
   const state = getState(ctx.chat.id);
   if (!state || state.step !== 'confirm') return ctx.answerCbQuery();
+  if (isPast(state.data)) {
+    clearState(ctx.chat.id);
+    ctx.editMessageText('⚠️ Esa fecha y hora ya han pasado. Empieza de nuevo con /nuevo.');
+    return ctx.answerCbQuery();
+  }
   const reminder = addReminder({ chatId: ctx.chat.id, ...state.data });
   scheduleReminder(bot, reminder);
   clearState(ctx.chat.id);
-  ctx.editMessageText(`✅ Recordatorio creado.\n${formatReminderLine(reminder)}`);
+  ctx.editMessageText(`✅ <b>¡Listo!</b>\n\n${formatReminderCard(reminder, nextFireDate(reminder))}`, {
+    parse_mode: 'HTML',
+    ...mainMenuKeyboard(),
+  });
   return ctx.answerCbQuery();
 });
 
@@ -309,6 +399,9 @@ bot.command('unavez', (ctx) => {
   if (!date || !time || !message) {
     return ctx.reply('Uso: /unavez AAAA-MM-DD HH:MM mensaje\nEj: /unavez 2026-09-01 18:00 Cita médico');
   }
+  if (isPast({ type: 'once', date, hour: time.hour, minute: time.minute })) {
+    return ctx.reply('⚠️ Esa fecha y hora ya han pasado.');
+  }
   const reminder = addReminder({
     chatId: ctx.chat.id,
     type: 'once',
@@ -319,12 +412,6 @@ bot.command('unavez', (ctx) => {
   });
   scheduleReminder(bot, reminder);
   ctx.reply(`✅ Recordatorio puntual #${reminder.id} creado para el ${args[0]} a las ${args[1]}.`);
-});
-
-bot.command('recordatorios', (ctx) => {
-  const reminders = getRemindersByChat(ctx.chat.id);
-  if (!reminders.length) return ctx.reply('No tienes recordatorios activos.');
-  ctx.reply(reminders.map(formatReminderLine).join('\n'));
 });
 
 bot.command('borrar', (ctx) => {
@@ -345,6 +432,15 @@ process.on('unhandledRejection', (err) => {
 });
 
 loadAllReminders(bot, loadAll());
+
+bot.telegram
+  .setMyCommands([
+    { command: 'nuevo', description: '➕ Crear un recordatorio' },
+    { command: 'recordatorios', description: '📋 Ver y borrar mis recordatorios' },
+    { command: 'cancelar', description: '✖️ Cancelar la creación en curso' },
+    { command: 'ayuda', description: '❓ Ayuda' },
+  ])
+  .catch((err) => console.error('No se pudo registrar el menú de comandos:', err.message));
 
 bot.launch();
 console.log('Bot de recordatorios en marcha.');

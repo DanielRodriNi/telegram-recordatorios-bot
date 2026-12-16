@@ -60,12 +60,19 @@ La forma recomendada de crear recordatorios es con `/nuevo`, un flujo guiado con
 
 En cualquier momento del flujo puedes escribir `/cancelar` para abortar la creación en curso.
 
+## Avisos, lista y menú
+
+- **Posponer o marcar como hecho:** cada aviso llega con botones 💤 10 min, 💤 1 h y ✅ Hecho. "Hecho" tacha el aviso; posponer te lo vuelve a mandar pasado ese tiempo (si el bot se reinicia entre medias, el aviso pospuesto se pierde).
+- **`/recordatorios`** muestra cada recordatorio con su icono, cuándo se repite y la fecha del **próximo aviso**, con un botón 🗑️ por recordatorio para borrarlo (pide confirmación).
+- **`/start`** muestra un menú con botones (➕ Nuevo recordatorio / 📋 Mis recordatorios), y los comandos aparecen en el botón "Menú" de Telegram.
+- Si el bot estuvo apagado cuando tocaba un recordatorio **puntual**, al arrancar te lo envía marcado como "Atrasado".
+
 ## 4. Otros comandos
 
 | Comando | Ejemplo | Descripción |
 |---|---|---|
 | `/nuevo` | | Inicia el flujo guiado por botones para crear un recordatorio |
-| `/recordatorios` | | Lista tus recordatorios activos con su ID |
+| `/recordatorios` | | Lista tus recordatorios con el próximo aviso y botones para borrarlos |
 | `/borrar ID` | `/borrar 3` | Elimina un recordatorio por su ID |
 | `/cancelar` | | Cancela la creación de un recordatorio en curso |
 | `/ayuda` | | Muestra la ayuda |
