@@ -43,15 +43,43 @@ function buildRule(reminder) {
   return rule;
 }
 
+// Esperas entre reintentos si falla el envío (fallos de red puntuales, Telegram caído...).
+const RETRY_DELAYS_MS = [5, 15, 30, 60, 120, 300].map((s) => s * 1000);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isRetryable(err) {
+  const code = err.response && err.response.error_code;
+  // Sin código = error de red. 429 = demasiadas peticiones. 5xx = fallo de Telegram.
+  return !code || code === 429 || code >= 500;
+}
+
+async function sendWithRetry(bot, reminder) {
+  const text = `⏰ Recordatorio: ${reminder.message}`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await bot.telegram.sendMessage(reminder.chatId, text);
+      if (attempt > 0) console.log(`Recordatorio ${reminder.id} enviado tras ${attempt} reintento(s).`);
+      return;
+    } catch (err) {
+      const canRetry = isRetryable(err) && attempt < RETRY_DELAYS_MS.length;
+      console.error(
+        `No se pudo enviar el recordatorio ${reminder.id} (intento ${attempt + 1}):`,
+        err.message,
+        canRetry ? '— reintentando' : '— me rindo'
+      );
+      if (!canRetry) return;
+      const retryAfter = err.parameters && err.parameters.retry_after;
+      await sleep(retryAfter ? retryAfter * 1000 : RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
 function scheduleReminder(bot, reminder) {
   const rule = buildRule(reminder);
   const job = schedule.scheduleJob(rule, async () => {
     if (!shouldFire(reminder)) return;
-    try {
-      await bot.telegram.sendMessage(reminder.chatId, `⏰ Recordatorio: ${reminder.message}`);
-    } catch (err) {
-      console.error(`No se pudo enviar el recordatorio ${reminder.id}:`, err.message);
-    }
+    await sendWithRetry(bot, reminder);
     if (reminder.type === 'once') {
       removeReminder(reminder.chatId, reminder.id);
       cancelReminder(reminder.id);

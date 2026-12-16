@@ -119,6 +119,8 @@ pm2 startup   # sigue las instrucciones para que arranque solo al reiniciar
 ## Notas
 
 - El día del mes en `/mensual` se limita a 1-28 para que el recordatorio exista siempre, en cualquier mes (incluido febrero).
-- La zona horaria se configura una vez para todo el bot con la variable `TZ`.
+- La zona horaria se configura una vez para todo el bot con la variable `TZ`. Comprueba que se aplica con `docker exec recordatorios date` (debe salir tu hora local, no UTC).
+- Si Telegram no responde en el momento del aviso (fallo de red puntual), el bot reintenta el envío durante unos minutos (5 s, 15 s, 30 s, 1 min, 2 min, 5 min).
+- Para actualizar el bot en Docker tras un cambio en el repo: `git pull`, `docker stop recordatorios && docker rm recordatorios`, `docker build -t telegram-recordatorios-bot .` y el mismo `docker run` de arriba. Los recordatorios de `data/` se conservan.
 - Los recordatorios de "días concretos" pueden tener varios días de la semana marcados a la vez.
 - "Cada X días" no tiene soporte nativo en `node-schedule`, así que el bot programa una comprobación diaria a la hora elegida y compara la fecha contra el día en que se creó el recordatorio para decidir si toca avisar.

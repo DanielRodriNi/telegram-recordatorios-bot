@@ -336,6 +336,14 @@ bot.command('borrar', (ctx) => {
   ctx.reply(`🗑️ Recordatorio #${id} eliminado.`);
 });
 
+// Que un error al responder (p. ej. un botón pulsado dos veces) nunca tumbe el bot.
+bot.catch((err, ctx) => {
+  console.error(`Error procesando la actualización ${ctx.updateType}:`, err.message);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('Promesa rechazada sin gestionar:', err && err.message ? err.message : err);
+});
+
 loadAllReminders(bot, loadAll());
 
 bot.launch();
